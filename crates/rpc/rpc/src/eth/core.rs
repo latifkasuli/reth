@@ -29,9 +29,10 @@ use reth_tasks::{
     pool::{BlockingTaskGuard, BlockingTaskPool},
     Runtime,
 };
+use crate::eth::raw_tx_batcher::{RawTxRecoveryBatcher, RawTxRecoveryRequest};
 use reth_transaction_pool::{
     blobstore::BlobSidecarConverter, noop::NoopTransactionPool, AddedTransactionOutcome,
-    BatchTxProcessor, BatchTxRequest, TransactionPool,
+    BatchTxProcessor, BatchTxRequest, PoolPooledTx, TransactionPool,
 };
 use tokio::sync::{broadcast, mpsc, Mutex, Semaphore};
 
@@ -271,6 +272,10 @@ pub struct EthApiInner<N: RpcNodeCore, Rpc: RpcConvert> {
     tx_batch_sender:
         mpsc::UnboundedSender<BatchTxRequest<<N::Pool as TransactionPool>::Transaction>>,
 
+    /// Raw transaction recovery batcher sender for parallel decode + EC recovery
+    raw_tx_recovery_sender:
+        mpsc::UnboundedSender<RawTxRecoveryRequest<PoolPooledTx<N::Pool>>>,
+
     /// Configuration for pending block construction.
     pending_block_kind: PendingBlockKind,
 
@@ -334,6 +339,11 @@ where
             BatchTxProcessor::new(components.pool().clone(), max_batch_size);
         task_spawner.spawn_critical_task("tx-batcher", processor);
 
+        // Create raw tx recovery batcher for parallel decode + EC recovery
+        let (recovery_batcher, raw_tx_recovery_sender) =
+            RawTxRecoveryBatcher::new(blocking_task_pool.clone(), max_batch_size);
+        task_spawner.spawn_critical_task("raw-tx-recovery-batcher", recovery_batcher);
+
         Self {
             components,
             signers,
@@ -354,6 +364,7 @@ where
             converter,
             next_env_builder: Box::new(next_env),
             tx_batch_sender,
+            raw_tx_recovery_sender,
             pending_block_kind,
             send_raw_transaction_sync_timeout,
             blob_sidecar_converter: BlobSidecarConverter::new(),
@@ -514,6 +525,27 @@ where
             .map_err(|_| reth_rpc_eth_types::EthApiError::BatchTxSendError)?;
 
         Ok(response_rx.await??)
+    }
+
+    /// Decodes and recovers the signer from a raw transaction via the recovery batcher.
+    ///
+    /// Under high load this batches concurrent submissions and parallelizes the
+    /// CPU-bound secp256k1 ecrecover across a rayon thread pool, matching the
+    /// approach already used by the P2P network layer.
+    #[inline]
+    pub async fn recover_raw_transaction_batched(
+        &self,
+        raw_tx: Bytes,
+    ) -> Result<(Bytes, reth_primitives_traits::Recovered<PoolPooledTx<N::Pool>>), EthApiError>
+    {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        let request = RawTxRecoveryRequest::new(raw_tx, response_tx);
+
+        self.raw_tx_recovery_sender
+            .send(request)
+            .map_err(|_| EthApiError::BatchTxSendError)?;
+
+        response_rx.await.map_err(|_| EthApiError::InternalEthError)?
     }
 
     /// Returns the pending block kind

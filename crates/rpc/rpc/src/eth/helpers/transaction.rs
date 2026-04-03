@@ -36,6 +36,21 @@ where
         self.inner.send_raw_transaction_sync_timeout()
     }
 
+    fn send_raw_transaction(
+        &self,
+        tx: alloy_primitives::Bytes,
+    ) -> impl std::future::Future<Output = Result<alloy_primitives::B256, Self::Error>> + Send {
+        async move {
+            let (raw_tx, recovered) =
+                self.inner.recover_raw_transaction_batched(tx).await?;
+            self.send_transaction(
+                reth_transaction_pool::TransactionOrigin::External,
+                WithEncoded::new(raw_tx, recovered),
+            )
+            .await
+        }
+    }
+
     async fn send_transaction(
         &self,
         origin: reth_transaction_pool::TransactionOrigin,

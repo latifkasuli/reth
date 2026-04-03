@@ -17,6 +17,13 @@ use reth_transaction_pool::{
 };
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
+/// Default max batch size for the transaction pool batcher.
+///
+/// `poll_recv_many` returns as soon as at least one message is available, so a larger value
+/// has no latency cost under low load. Under high RPC throughput this allows the batcher to
+/// collect and process up to this many transactions per batch, reducing lock contention.
+const DEFAULT_MAX_BATCH_SIZE: usize = 256;
+
 /// Global static transaction pool defaults
 static TXPOOL_DEFAULTS: OnceLock<DefaultTxPoolValues> = OnceLock::new();
 
@@ -281,7 +288,7 @@ impl Default for DefaultTxPoolValues {
             max_queued_lifetime: MAX_QUEUED_TRANSACTION_LIFETIME,
             transactions_backup_path: None,
             disable_transactions_backup: false,
-            max_batch_size: 1,
+            max_batch_size: DEFAULT_MAX_BATCH_SIZE,
         }
     }
 }

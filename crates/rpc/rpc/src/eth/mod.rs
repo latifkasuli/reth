@@ -6,6 +6,7 @@ pub mod core;
 pub mod filter;
 pub mod helpers;
 pub mod pubsub;
+pub mod raw_tx_batcher;
 pub mod sim_bundle;
 
 /// Implementation of `eth` namespace API.
