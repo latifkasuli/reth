@@ -3,6 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use crate::eth::raw_tx_batcher::{RawTxRecoveryBatcher, RawTxRecoveryRequest};
 use crate::{eth::helpers::types::EthRpcConverter, EthApiBuilder};
 use alloy_consensus::BlockHeader;
 use alloy_eips::BlockNumberOrTag;
@@ -29,7 +30,6 @@ use reth_tasks::{
     pool::{BlockingTaskGuard, BlockingTaskPool},
     Runtime,
 };
-use crate::eth::raw_tx_batcher::{RawTxRecoveryBatcher, RawTxRecoveryRequest};
 use reth_transaction_pool::{
     blobstore::BlobSidecarConverter, noop::NoopTransactionPool, AddedTransactionOutcome,
     BatchTxProcessor, BatchTxRequest, PoolPooledTx, TransactionPool,
@@ -273,8 +273,7 @@ pub struct EthApiInner<N: RpcNodeCore, Rpc: RpcConvert> {
         mpsc::UnboundedSender<BatchTxRequest<<N::Pool as TransactionPool>::Transaction>>,
 
     /// Raw transaction recovery batcher sender for parallel decode + EC recovery
-    raw_tx_recovery_sender:
-        mpsc::UnboundedSender<RawTxRecoveryRequest<PoolPooledTx<N::Pool>>>,
+    raw_tx_recovery_sender: mpsc::Sender<RawTxRecoveryRequest<PoolPooledTx<N::Pool>>>,
 
     /// Configuration for pending block construction.
     pending_block_kind: PendingBlockKind,
@@ -543,6 +542,7 @@ where
 
         self.raw_tx_recovery_sender
             .send(request)
+            .await
             .map_err(|_| EthApiError::BatchTxSendError)?;
 
         response_rx.await.map_err(|_| EthApiError::InternalEthError)?

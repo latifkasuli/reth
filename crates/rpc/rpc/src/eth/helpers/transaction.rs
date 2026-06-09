@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::EthApi;
 use alloy_consensus::BlobTransactionValidationError;
 use alloy_eips::{eip7594::BlobTransactionSidecarVariant, BlockId, Typed2718};
-use alloy_primitives::{hex, B256};
+use alloy_primitives::{hex, keccak256, B256};
 use reth_chainspec::{ChainSpecProvider, EthereumHardforks};
 use reth_primitives_traits::{AlloyBlockHeader, Recovered, WithEncoded};
 use reth_rpc_convert::RpcConvert;
@@ -41,8 +41,12 @@ where
         tx: alloy_primitives::Bytes,
     ) -> impl std::future::Future<Output = Result<alloy_primitives::B256, Self::Error>> + Send {
         async move {
-            let (raw_tx, recovered) =
-                self.inner.recover_raw_transaction_batched(tx).await?;
+            let tx_hash = keccak256(&tx);
+            if self.pool().contains(&tx_hash) {
+                return Ok(tx_hash);
+            }
+
+            let (raw_tx, recovered) = self.inner.recover_raw_transaction_batched(tx).await?;
             self.send_transaction(
                 reth_transaction_pool::TransactionOrigin::External,
                 WithEncoded::new(raw_tx, recovered),
